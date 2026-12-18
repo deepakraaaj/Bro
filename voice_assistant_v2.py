@@ -29,7 +29,6 @@ from assistant import LazyAgent, handle, matched
 
 RUNTIME = os.environ.get("XDG_RUNTIME_DIR", tempfile.gettempdir())
 LOCK_FILE = os.path.join(RUNTIME, "needle.lock")
-STATUS_FILE = os.path.join(RUNTIME, "needle-status")     # read by needle_indicator.py (the orb)
 PRE_ROLL_FRAMES = 25                 # 2.5 s kept before the wake: never clip the phrase or the first word
 END_SILENCE_FRAMES = 10              # 1 s of quiet ends a command
 MAX_CAPTURE_FRAMES = 150             # 15 s maximum
@@ -47,13 +46,8 @@ session = {"armed_until": 0.0}       # until when speech needs no wake phrase (a
 
 
 def set_status(value):
-    """idle / listening / processing, shown on the Bro button (and in STATUS_FILE for other tools)."""
+    """idle / listening / processing, shown on the Bro button."""
     tray.set_status({"idle": "ready" if tray.handsfree() else "off", "processing": "thinking"}.get(value, value))
-    try:
-        with open(STATUS_FILE, "w") as status:
-            status.write(value)
-    except OSError:
-        pass
 
 
 def duck():
