@@ -1,30 +1,35 @@
 """The "Bro" button in the top bar (next to CopyQ). Left click: listen for one command. Right click: menu with
-"Listen now" and the hands-free switch (always listening for "Hey Jarvis"). Hands-free is off by default, so
-the microphone stays closed until you ask.
+"Listen now", the hands-free switch (always listening for "Hey Jarvis"), Settings and Quit. Hands-free is off
+by default, so the microphone stays closed until you ask.
 
 It speaks the StatusNotifierItem protocol (what CopyQ's icon uses) directly over D-Bus with jeepney, so no
 extra system package is needed. start() runs it in a background thread inside the voice service.
 """
 import os
+import signal
+import subprocess
 import threading
+import time
 
 from jeepney import (DBusAddress, HeaderFields, MatchRule, MessageType, new_error, new_method_call,
                      new_method_return, new_signal)
 from jeepney.io.blocking import open_dbus_connection
 from jeepney.bus_messages import message_bus
 
+APP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bro_app.py")   # the Bro window (Settings)
 SETTING = os.path.expanduser("~/.config/needle/handsfree")   # exists = hands-free on (remembered across restarts)
+ICONS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "icons")   # sound-wave icons, tinted by the bar
 ITEM_PATH, MENU_PATH = "/StatusNotifierItem", "/MenuBar"
 ITEM_IFACE, MENU_IFACE = "org.kde.StatusNotifierItem", "com.canonical.dbusmenu"
-LOOK = {  # status -> (icon, text next to it)
-    "off": ("microphone-disabled-symbolic", "Bro"),
-    "ready": ("audio-input-microphone-symbolic", "Bro"),
-    "listening": ("microphone-sensitivity-high-symbolic", "Listening…"),
-    "thinking": ("audio-input-microphone-symbolic", "Thinking…"),
+LOOK = {  # status -> (animation frames, seconds per frame, text next to it); one frame = a still icon
+    "off": (["bro-off-symbolic"], 0, "Bro"),                     # five quiet dots: mic closed
+    "ready": (["bro-ready-symbolic"], 0, "Bro"),                 # a still wave: waiting for "Hey Jarvis"
+    "listening": ([f"bro-listen-{i}-symbolic" for i in range(4)], 0.15, "Listening…"),   # bouncing bars
+    "thinking": ([f"bro-think-{i}-symbolic" for i in range(3)], 0.25, "Thinking…"),     # rippling dots
 }
 
 clicked = threading.Event()          # set when the user asks to listen now
-_state = {"status": "off", "handsfree": os.path.exists(SETTING), "revision": 1}
+_state = {"status": "off", "handsfree": os.path.exists(SETTING), "revision": 1, "frame": 0}
 _lock = threading.Lock()
 _changed = threading.Event()
 _calls_logged = [0]
@@ -38,7 +43,7 @@ def set_status(status):
     """off (mic closed), ready (hands-free, waiting for "Hey Jarvis"), listening, thinking."""
     with _lock:
         if _state["status"] != status:
-            _state["status"] = status
+            _state["status"], _state["frame"] = status, 0
             _changed.set()
 
 
@@ -54,12 +59,31 @@ def _set_handsfree(on):
     _changed.set()
 
 
+def _open_settings():
+    subprocess.Popen(["/usr/bin/python3", APP], start_new_session=True)   # GTK lives in the system Python
+
+
+def _quit():
+    """Stop Bro for good (until it is opened again from the app grid or at the next login)."""
+    subprocess.Popen(["notify-send", "-a", "Bro", "-i", "microphone-disabled-symbolic", "Bro is off",
+                      "Open Bro from your apps to start it again."])
+    if os.environ.get("INVOCATION_ID"):          # running as needle.service: stop it, or systemd restarts it
+        subprocess.Popen(["systemctl", "--user", "stop", "needle.service"])
+    else:
+        os.kill(os.getpid(), signal.SIGINT)
+
+
+def _look():
+    frames, _, label = LOOK.get(_state["status"], LOOK["off"])
+    return frames[_state["frame"] % len(frames)], label
+
+
 def _item_props():
-    icon, label = LOOK.get(_state["status"], LOOK["off"])
+    icon, label = _look()
     hint = "hands-free: say \"Hey Jarvis\"" if _state["handsfree"] else "click to talk, mic is off"
     return {
         "Category": ("s", "ApplicationStatus"), "Id": ("s", "needle"), "Title": ("s", "Bro"),
-        "Status": ("s", "Active"), "WindowId": ("i", 0), "IconName": ("s", icon), "IconThemePath": ("s", ""),
+        "Status": ("s", "Active"), "WindowId": ("i", 0), "IconName": ("s", icon), "IconThemePath": ("s", ICONS),
         "AttentionIconName": ("s", ""), "OverlayIconName": ("s", ""), "Menu": ("o", MENU_PATH),
         "ItemIsMenu": ("b", False), "XAyatanaLabel": ("s", label), "XAyatanaLabelGuide": ("s", "Listening…"),
         "ToolTip": ("(sa(iiay)ss)", (icon, [], "Bro", hint)),
@@ -71,6 +95,9 @@ def _menu_layout():
         (1, {"label": ("s", "Listen now")}),
         (2, {"label": ("s", "Hands-free (always listen for “Hey Jarvis”)"),
              "toggle-type": ("s", "checkmark"), "toggle-state": ("i", int(_state["handsfree"]))}),
+        (3, {"type": ("s", "separator")}),
+        (4, {"label": ("s", "Settings…")}),
+        (5, {"label": ("s", "Quit Bro")}),
     ]
     children = [("(ia{sv}av)", (i, props, [])) for i, props in items]
     return _state["revision"], (0, {"children-display": ("s", "submenu")}, children)
@@ -142,6 +169,10 @@ def _handle(conn, msg):
                     clicked.set()
                 elif kind == "clicked" and item == 2:
                     _set_handsfree(not _state["handsfree"])
+                elif kind == "clicked" and item == 4:
+                    _open_settings()
+                elif kind == "clicked" and item == 5:
+                    _quit()
             return reply() if member == "Event" else reply("ai", [])
         if member == "AboutToShow":
             return reply("b", False)
@@ -153,7 +184,7 @@ def _handle(conn, msg):
 def _announce(conn):
     """Tell the top bar the icon, label or menu changed."""
     item = DBusAddress(ITEM_PATH, interface=ITEM_IFACE)
-    icon, label = LOOK.get(_state["status"], LOOK["off"])
+    _, label = _look()
     conn.send(new_signal(item, "NewIcon"))
     conn.send(new_signal(item, "NewToolTip"))
     conn.send(new_signal(item, "XAyatanaNewLabel", "ss", (label, "Listening…")))
@@ -173,9 +204,15 @@ def _serve():
     owner_changed.add_arg_condition(0, "org.kde.StatusNotifierWatcher")
     conn.send(message_bus.AddMatch(owner_changed))
     conn.send(new_method_call(watcher, "RegisterStatusNotifierItem", "s", (name,)))
+    next_frame = 0.0
     while True:
+        _, delay, _ = LOOK.get(_state["status"], LOOK["off"])
+        if delay and time.monotonic() >= next_frame:     # animate only while listening or thinking
+            next_frame = time.monotonic() + delay
+            _state["frame"] += 1
+            conn.send(new_signal(DBusAddress(ITEM_PATH, interface=ITEM_IFACE), "NewIcon"))
         try:
-            msg = conn.receive(timeout=0.2)
+            msg = conn.receive(timeout=0.05 if delay else 0.2)
         except TimeoutError:
             msg = None
         if (msg is not None and msg.header.message_type == MessageType.signal
@@ -190,6 +227,11 @@ def _serve():
                 _handle(conn, msg)
             except Exception:                    # a malformed request must not kill the button
                 conn.send(new_error(msg, "org.freedesktop.DBus.Error.Failed"))
+        if os.path.exists(SETTING) != _state["handsfree"]:    # switched in the Settings window
+            with _lock:
+                _state["handsfree"] = not _state["handsfree"]
+                _state["revision"] += 1
+            _changed.set()
         if _changed.is_set():
             _changed.clear()
             _announce(conn)

@@ -23,6 +23,7 @@ from openwakeword.model import Model as WakeModel
 
 import assistant
 import needle_tray as tray
+import settings
 import voice_assistant as legacy
 from assistant import LazyAgent, handle, matched
 
@@ -33,10 +34,10 @@ PRE_ROLL_FRAMES = 25                 # 2.5 s kept before the wake: never clip th
 END_SILENCE_FRAMES = 10              # 1 s of quiet ends a command
 MAX_CAPTURE_FRAMES = 150             # 15 s maximum
 WAIT_FOR_SPEECH_FRAMES = 50          # after the wake/shortcut/question, wait up to 5 s for speech to start
-FOLLOW_UP_SECONDS = 10
+FOLLOW_UP_SECONDS = settings.current["follow_up_seconds"]
 # Your real "Hey Jarvis" scored 0.44-0.99 in the logs, so 0.4 catches it; a capture that turns out to hold
 # no command does nothing (command_from_transcript), so a rare false wake only costs one Google request.
-WAKE_THRESHOLD = 0.4
+WAKE_THRESHOLD = settings.current["wake_threshold"]
 WAKE_MODEL = os.path.join(os.path.dirname(__import__("openwakeword").__file__), "resources", "models",
                           "hey_jarvis_v0.1.onnx")
 KNOWN_TARGETS = {"brave", "chrome", "firefox", "youtube", "whatsapp", "calculator", "settings",
@@ -283,6 +284,27 @@ def respond(agent, audio, activation, hit_limit):
         session["armed_until"] = 0.0
 
 
+def apply_settings(new):
+    """A change saved in the Bro window, applied while Bro keeps running."""
+    global FOLLOW_UP_SECONDS, WAKE_THRESHOLD
+    FOLLOW_UP_SECONDS, WAKE_THRESHOLD = new["follow_up_seconds"], new["wake_threshold"]
+    legacy.LANGUAGE = new["language"]
+    if "NEEDLE_LLM" not in os.environ:
+        assistant.LLM_MODEL = new["llm_model"]
+    if "NEEDLE_MIC_GAIN" not in os.environ and legacy.MIC_GAIN != new["mic_gain"]:
+        legacy.MIC_GAIN = new["mic_gain"]
+        legacy.prepare_mic()
+    voice = os.path.expanduser(f"~/.local/share/needle-voices/{new['voice']}.onnx")
+    if voice != legacy.VOICE and os.path.exists(voice):
+        old, legacy.VOICE = legacy.VOICE, voice
+        try:
+            legacy._voice = legacy.load_voice()      # the old voice keeps speaking until the new one is ready
+        except Exception:
+            legacy.VOICE = old
+            raise
+    print(f"Settings applied: {new}", flush=True)
+
+
 def main():
     lock = open(LOCK_FILE, "w")
     try:
@@ -299,6 +321,7 @@ def main():
     assistant.on_wait = legacy.say               # "One moment" while a slow request is worked out
     assistant.on_sentence = legacy.say           # speak each answer sentence as soon as it is written
     tray.start()
+    settings.watch(apply_settings)
     legacy.alive()
     print('Click "Bro" in the top bar (or press Ctrl+Alt+Space) and speak. Hands-free mode: say "Hey Jarvis".',
           flush=True)

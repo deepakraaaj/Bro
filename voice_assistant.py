@@ -29,6 +29,7 @@ from piper import PiperVoice
 from piper.config import PiperConfig
 
 import assistant
+import settings
 from assistant import LazyAgent, clean_env, handle, matched
 
 RATE = 16000
@@ -42,7 +43,7 @@ CONTINUOUS_SECONDS = 20                 # follow-up controls need no wake phrase
 WAKE = re.compile(r"\b(?:(?:hey[\s,]+)?jarvis|(?:tick|tic|tik)[\s,]+(?:tick|tic|tik)|electric bike|computer|commander|(?:(?:yo|your|hello|hey|hi|wake up)[\s,]+)?"
                   r"(?:needle|neel|neil|nidal|noodle|needles|nidhi|nidle))\b[\s,.!?]*", re.I)
 # Neural voice (63 MB).
-VOICE = os.path.expanduser("~/.local/share/needle-voices/en_US-lessac-medium.onnx")
+VOICE = os.path.expanduser(f"~/.local/share/needle-voices/{settings.current['voice']}.onnx")
 _voice = None
 _wake_model = None
 _bubble = "0"
@@ -52,9 +53,9 @@ LISTEN_FILE = os.path.join(RUNTIME, "needle-listen")
 _last_press = os.stat(LISTEN_FILE).st_mtime_ns if os.path.exists(LISTEN_FILE) else None
 # Speech-to-text: Google's free web speech service (online). The library defaults to plain http; use https.
 # "en-IN" = Indian English, which hears this accent far better than the US/UK-trained offline models.
-LANGUAGE = "en-IN"
+LANGUAGE = settings.current["language"]
 GOOGLE = "https://www.google.com/speech-api/v2/recognize"
-MIC_GAIN = os.environ.get("NEEDLE_MIC_GAIN", "50%")
+MIC_GAIN = os.environ.get("NEEDLE_MIC_GAIN", settings.current["mic_gain"])
 WAKE_MODEL = os.path.expanduser(
     "~/.local/share/needle-venv/lib/python3.14/site-packages/openwakeword/resources/models/hey_jarvis_v0.1.onnx")
 WAKE_THRESHOLD = 0.40                 # lower latency; command routing still prevents random actions

@@ -6,6 +6,8 @@ Bro lets you use an Ubuntu laptop by voice, without touching the keyboard. Click
 
 It was built for the case where your hands or your keyboard can't be used. It runs on a normal laptop CPU with no GPU, and is private by default: the microphone stays closed until you ask.
 
+Bro behaves like any other app: open it from the app grid to start it, change its settings in its window (they apply instantly), and quit it from the window or the top-bar menu.
+
 Internally the project is called **Needle**, after the small tool-calling model it uses. That is why the service and some file names say `needle`.
 
 ---
@@ -76,7 +78,7 @@ Chains work too: "open brave and search for lofi music" opens one new tab in Bra
 | Keyboard and mouse | the desktop's RemoteDesktop portal (no root, one-time permission prompt) | laptop |
 | Top-bar button | StatusNotifierItem over D-Bus (the same mechanism as CopyQ's or Slack's icon) | laptop |
 
-**Resource use** on an Intel i5-13420H with 14 GB of RAM: about 0.2% of one core and 180–250 MB of RAM while idle. The Qwen3 4B model takes about 3 GB more only while you're asking questions, and unloads after 5 idle minutes.
+**Resource use** on an Intel i5-13420H with 14 GB of RAM: about 0.2% of one core and 180–250 MB of RAM while idle. The Bro window takes about 130 MB only while it is open (it opens in about 0.6 s). The Qwen3 4B model takes about 3 GB more only while you're asking questions, and unloads after 5 idle minutes.
 
 **Speed:** built-in commands run about 2 s after you stop speaking: 1 s to be sure you've finished, then about 0.8 s of speech-to-text. Answers to questions start about 3 s after you stop speaking.
 
@@ -93,6 +95,7 @@ Chains work too: "open brave and search for lofi music" opens one new tab in Bra
 
 - **Ubuntu 24.04 or newer with GNOME on Wayland.** Developed and tested on Ubuntu 26.04 with GNOME 50 and PipeWire. Other GNOME-based distributions should work; other desktops need a StatusNotifierItem tray and the RemoteDesktop portal.
 - **Tools that ship with Ubuntu:** `arecord`/`aplay`, `wpctl`, `nmcli`, `bluetoothctl`, `notify-send`, `gtk-launch`.
+- **GTK 4 and libadwaita for the system Python**, for the Bro window (preinstalled on Ubuntu; otherwise `sudo apt install python3-gi gir1.2-adw-1`).
 - **Python 3.12+**. Tested on 3.14.
 - **Internet** for speech-to-text.
 - **[Ollama](https://ollama.com)**, for answering questions. Optional: without it Bro still runs every command.
@@ -157,9 +160,19 @@ The **Bro** button appears in the top bar a few seconds later. The service resta
 |---|---|
 | Watch what it hears and does | `journalctl --user -u needle -f` |
 | Restart | `systemctl --user restart needle` |
-| Stop it and turn off autostart | `systemctl --user disable --now needle` |
+| Stop it and turn off autostart | `systemctl --user disable --now needle` (or **Quit Bro** and untick "Start Bro when I log in" in the Bro window) |
 
 To try it without the service, run `HF_HUB_OFFLINE=1 .venv/bin/python voice_assistant_v2.py` from a terminal. Only one copy can run at a time.
+
+### App icon
+
+Puts **Bro** in the app grid, so you can start it, change settings and quit without a terminal. Run this from the repo folder after setting up the service above:
+
+```bash
+sed "s|BRO_DIR|$PWD|" bro.desktop > ~/.local/share/applications/bro.desktop
+```
+
+Search for "Bro" in the app grid. Opening it starts Bro if it's off and shows its window.
 
 ### Optional: keep Bluetooth earphones in music quality
 
@@ -176,9 +189,22 @@ The trade-off: calls then use the laptop mic while you still hear through the ea
 | Do | What happens |
 |---|---|
 | **Left-click Bro** (or Ctrl+Alt+Space) | A beep, then say one command. The mic closes when you finish. |
-| **Right-click Bro** | Menu with **Listen now** and **Hands-free**. |
+| **Right-click Bro** | Menu with **Listen now**, **Hands-free**, **Settings…** and **Quit Bro**. |
+| **Open Bro from the app grid** | Starts Bro if it's off and opens the Bro window: Start / Quit and all settings. |
 | **Hands-free on**, say "**Hey Jarvis**, ..." | It listens all the time for the wake word, then for your command (pauses up to 5 s are fine). |
-| Bro asks something ("Which one?", "Should I shut down the computer?") | Just answer within 10 seconds: no click or wake word needed. |
+| Bro asks something ("Which one?", "Should I shut down the computer?") | Just answer within 10 seconds (changeable in Settings): no click or wake word needed. |
+| **Quit Bro** (menu or window) | Bro stops completely until you open it from the app grid or log in again. |
+
+**What the top-bar button shows:**
+
+| Icon | Text | Meaning |
+|---|---|---|
+| five small dots | Bro | Mic closed. Click to talk. |
+| a still sound wave | Bro | Hands-free: waiting for "Hey Jarvis". |
+| bouncing bars | Listening… | Recording your command. |
+| rippling dots | Thinking… | Working out the answer. |
+
+The icons follow the top bar's colours, and only animate while listening or thinking.
 
 **The first time** you ask it to type, press keys or click, GNOME asks once whether to allow remote control. Choose **Share** (or **Allow**). The permission is saved in `~/.config/needle/input-token`.
 
@@ -194,17 +220,20 @@ The trade-off: calls then use the laptop mic while you still hear through the ea
 
 ## Configuration
 
+Most settings are in the **Bro window** (app grid, or **Settings…** in the top-bar menu). They are saved to `~/.config/needle/settings.json` and apply at once, while Bro keeps running (no restart). **Quit Bro** stops it until you open it again or log in again.
+
 | Setting | Where | Default |
 |---|---|---|
-| Local question model | env `NEEDLE_LLM`, or `LLM_MODEL` in `assistant.py` (`""` turns it off) | `qwen3:4b-instruct-2507-q4_K_M` |
+| Local question model | Bro window, or env `NEEDLE_LLM` (`""` turns it off; the env wins) | `qwen3:4b-instruct-2507-q4_K_M` |
 | Agent program for "do anything" | env `NEEDLE_AGENT_CLI`: path to a coding-agent CLI (a glob is fine) | unset (feature off) |
 | Model passed to that program | env `NEEDLE_AGENT_MODEL` | the program's default |
-| Speech language | `LANGUAGE` in `voice_assistant.py`; `en-US` is always tried as well | `en-IN` |
-| Wake word sensitivity | `WAKE_THRESHOLD` in `voice_assistant_v2.py` (higher means fewer false wakes) | `0.4` |
-| Answer window after a question | `FOLLOW_UP_SECONDS` in `voice_assistant_v2.py` | 10 s |
-| Built-in mic gain | env `NEEDLE_MIC_GAIN` (`""` leaves it alone) | `50%` |
-| Voice | `VOICE` in `voice_assistant.py` (any Piper `.onnx` voice) | `en_US-lessac-medium` |
-| Hands-free on/off | the button's menu, remembered in `~/.config/needle/handsfree` | off |
+| Speech language | Bro window ("Your accent"); `en-US` is always tried as well | `en-IN` |
+| Wake word sensitivity | Bro window: Low / Normal / High (threshold 0.6 / 0.4 / 0.25) | Normal |
+| Answer window after a question | Bro window ("Time to answer Bro") | 10 s |
+| Built-in mic gain | Bro window, or env `NEEDLE_MIC_GAIN` (`""` leaves it alone; the env wins) | `50%` |
+| Voice | Bro window: any Piper `.onnx` voice in `~/.local/share/needle-voices` | `en_US-lessac-medium` |
+| Hands-free on/off | Bro window or the button's menu, remembered in `~/.config/needle/handsfree` | off |
+| Start at login | Bro window (`systemctl --user enable/disable needle`) | on after install |
 | Video log file | `VIDEO_LOG` in `assistant.py` | `~/Documents/needle-youtube-log.md` |
 
 ## Tests
@@ -227,6 +256,10 @@ After an intended behaviour change, re-record with `test_commands.py --record` a
 | `voice_assistant.py` | Shared audio pieces used by v2: mic selection, loudness gate, Google client, Piper voice, beep, watchdog ping. |
 | `assistant.py` | The router and every action: apps, web, media, Wi-Fi, Bluetooth, volume, keys, timers, questions, "do anything". |
 | `needle_tray.py` | The Bro top-bar button: StatusNotifierItem and menu over D-Bus. |
+| `bro_app.py` | The Bro window (GTK 4, system Python): start/quit and settings. |
+| `settings.py` | Loads and saves `~/.config/needle/settings.json`. |
+| `bro.desktop` | App-grid launcher template (see Install). |
+| `icons/` | The top-bar button: dots when the mic is closed, a wave in hands-free, bouncing bars while listening, rippling dots while thinking. |
 | `control.py` | Keyboard and mouse input through the RemoteDesktop portal. |
 | `mic_check.py` | Records a few known phrases in your voice, for tuning speech recognition. |
 | `systemd/needle.service` | User service: start at login, restart on crash or hang. |
@@ -236,6 +269,8 @@ After an intended behaviour change, re-record with `test_commands.py --record` a
 
 | Problem | Fix |
 |---|---|
+| **Bro isn't in the app grid** | Run the "App icon" step in Install, then wait a few seconds or log out and in. |
+| **A setting in the Bro window has no effect** | An environment variable in the service file wins over the window: remove `NEEDLE_LLM` or `NEEDLE_MIC_GAIN` from `~/.config/systemd/user/needle.service`. |
 | **No Bro button** | Make sure the AppIndicator extension is on (`gnome-extensions list --enabled` should show `ubuntu-appindicators@ubuntu.com`) and the service is running (`systemctl --user status needle`). |
 | **It hears the wrong words** | Look at `journalctl --user -u needle -f`: the `Candidates:` line shows what Google heard. Speak towards the laptop; turn music down or use earphones. |
 | **Commands are ignored in hands-free mode** | The log shows `Activate: wake` when "Hey Jarvis" is detected. If it never appears, lower `WAKE_THRESHOLD` a little. If it fires on its own, raise it. |

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Bro
+GenericName=Voice control
+Comment=Hands-free voice control: start Bro and change its settings
+Exec=/usr/bin/python3 "BRO_DIR/bro_app.py"
+Icon=audio-input-microphone
+Terminal=false
+Categories=Utility;Accessibility;
+Keywords=voice;assistant;hands-free;jarvis;needle;
+StartupNotify=true

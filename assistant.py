@@ -31,10 +31,11 @@ import urllib.request
 import cactus
 
 import control
+import settings
 
 # Local brain for questions and chat. Benchmarked on this laptop (2026-11-11): 26/30 everyday questions right
 # vs 11/30 for gemma3:270m; ~3 s per answer, ~3 GB RAM while loaded (unloads after 5 idle minutes).
-LLM_MODEL = os.environ.get("NEEDLE_LLM", "qwen3:4b-instruct-2507-q4_K_M")  # set NEEDLE_LLM="" to disable
+LLM_MODEL = os.environ.get("NEEDLE_LLM", settings.current["llm_model"])  # Settings window; NEEDLE_LLM="" disables
 OLLAMA = "http://127.0.0.1:11434/api/chat"
 VIDEO_LOG = os.path.expanduser("~/Documents/needle-youtube-log.md")
 BACKLIGHT = "/sys/class/backlight/intel_backlight"
